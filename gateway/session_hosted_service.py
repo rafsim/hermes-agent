@@ -310,6 +310,11 @@ async def ensure_hosted_service(runner):
 
 
 async def _ensure_hosted_service(runner, authority):
+    service = getattr(authority, 'hosted_room_service', None)
+    if service is not None and getattr(service, '_transport_installed', False):
+        # Steady state of the 1 s watcher: only preparation needs the owner's scope, and entering
+        # it rebuilds that profile's secret scope from disk on the event loop.
+        return
     with owner_scope(authority):
         service = getattr(authority, 'hosted_room_service', None)
         if service is None:
