@@ -7,6 +7,7 @@ Hermes' own bootstraps, which run an entry point in-process and are mapped back 
 
 from __future__ import annotations
 
+import functools
 import re
 
 
@@ -151,12 +152,21 @@ def inline_bootstrap_argv(tokens: list[str]) -> list[str] | None:
     across tokens; the shortest token run that ends in a recognised tail is the source, whatever
     joined it, and the tokens after it are the entry point's argv.
     """
-    index = inline_source_flag_index(tokens)
+    entry = _inline_bootstrap_argv(tuple(tokens))
+    return list(entry) if entry is not None else None
+
+
+@functools.lru_cache(maxsize=64)
+def _inline_bootstrap_argv(tokens: tuple[str, ...]) -> tuple[str, ...] | None:
+    # Memoised: a process's command line never changes, yet liveness probes re-parse the gateway's
+    # own multi-KB bootstrap argv for every served profile on every cron tick (~0.14-0.4 s of
+    # GIL-held regex work each, measured live).
+    index = inline_source_flag_index(list(tokens))
     if index is None:
         return None
     for end in range(index + 1, len(tokens)):
         if tokens[end].rstrip().endswith(")"):
-            entry = _bootstrap_entry(" ".join(tokens[index + 1 : end + 1]), tokens[end + 1 :])
+            entry = _bootstrap_entry(" ".join(tokens[index + 1 : end + 1]), list(tokens[end + 1 :]))
             if entry is not None:
-                return [tokens[0], *entry]
+                return (tokens[0], *entry)
     return None
