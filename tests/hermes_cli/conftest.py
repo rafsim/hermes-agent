@@ -57,6 +57,17 @@ def _suppress_concurrent_hermes_gate(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_kanban_worker_registry(monkeypatch):
+    """``_default_spawn`` parks every worker ``Popen`` (often a test's fake) in a module-level
+    registry the dispatcher's reaper polls; give each test its own so one test's workers are
+    never reaped or classified by the next."""
+    from hermes_cli import kanban_db_dispatch
+
+    monkeypatch.setattr(kanban_db_dispatch, "_live_worker_procs", {})
+    monkeypatch.setattr(kanban_db_dispatch, "_recent_worker_exits", {})
+
+
+@pytest.fixture(autouse=True)
 def _private_repo_checkout_lock(monkeypatch, tmp_path_factory):
     """``cmd_update`` locks the checkout it runs from: in tests, this repository, whose git
     common dir every parallel test process (and, from a linked worktree, the live install's
