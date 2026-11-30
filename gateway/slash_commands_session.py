@@ -33,6 +33,11 @@ logger = logging.getLogger("gateway.run")  # log-record parity with gateway/run.
 # Bound on the off-loop agent cleanup during /new; past it the reset proceeds and the teardown
 # finishes (or leaks) in its worker thread rather than blocking the event loop.
 _RESET_CLEANUP_TIMEOUT_S = 30.0
+# Bound on the cosmetic model/provider/context block of a reset reply. Resolving it can hit the
+# network once metadata caches expire (context-length probe, credential refresh): ~10s per /new on
+# a blackholed provider, so the control reply looked dead. Past the bound the block is omitted;
+# the worker keeps running and warms the caches for the next reply.
+_RESET_NOTICE_INFO_TIMEOUT_S = 2.0
 # chat_type values whose session key is per-user (DM-like). A blank chat_type is NOT here: it could
 # be either scope, so ownership proofs require both the DM and the non-DM reading to hold.
 _DM_CHAT_TYPES = {"dm", "direct", "private"}
@@ -245,6 +250,18 @@ class GatewaySessionCommandsMixin:
                 "Agent resource cleanup for session %s failed during /new reset: %s (#35994)",
                 session_key, cleanup_exc)
 
+    async def _bounded_reset_notice_session_info(self, source: SessionSource) -> str:
+        """Session-info block for a reset reply, or "" when it fails or exceeds its bound."""
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._reset_notice_session_info, source),
+                                          timeout=_RESET_NOTICE_INFO_TIMEOUT_S)
+        except TimeoutError:
+            logger.warning("Session-info block for the reset reply exceeded %ss; replying without it",
+                           _RESET_NOTICE_INFO_TIMEOUT_S)
+        except Exception:
+            logger.debug("Session-info block for the reset reply failed", exc_info=True)
+        return ""
+
     async def _fire_session_reset_hooks(self, source: SessionSource, session_key: str, old_sid,
                                         new_sid) -> None:
         """Session-boundary hooks: plugin finalize (off-loop + bounded — trace exports can block
@@ -333,10 +350,7 @@ class GatewaySessionCommandsMixin:
                                              new_entry.session_id if new_entry else None)
         # Scoped to the profile serving this source so a multiplexed /new banner reports the
         # profile's model, not the base config's.
-        try:
-            session_info = await asyncio.to_thread(self._reset_notice_session_info, source)
-        except Exception:
-            session_info = ""
+        session_info = await self._bounded_reset_notice_session_info(source)
         if new_entry:
             default_header = t("gateway.reset.header_default")
         else:  # no existing session: create one
