@@ -606,7 +606,10 @@ class SearchMixin:
         else:
             error = ("Exact modification-time order requires ripgrep 14 or newer; "
                      "upgrade ripgrep or use order='discovery'.")
-        self._rg_modified_capability[executable] = error
+        # A probe that did not run to completion (timed out, interrupted) is no verdict on the
+        # installed rg: caching it would disable this order until restart.
+        if result.exit_code == 0:
+            self._rg_modified_capability[executable] = error
         return error
 
     # --- native rg transport (local POSIX) --------------------------------------
